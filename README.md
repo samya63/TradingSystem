@@ -34,3 +34,37 @@ ctest --test-dir build/sanitized --output-on-failure
 The `trading_core` static library is built with position-independent code
 and is linked by all eight CTest suites. To build only the library, configure
 with `-DBUILD_TESTING=OFF`.
+
+## Python bindings
+
+The Python extension is optional. From the project directory in WSL, use a
+Linux Python 3.9 or later with its development headers and venv support. On
+Ubuntu, the required tools are available as `build-essential`, `cmake`,
+`python3-dev`, and `python3-venv`.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install pybind11
+
+cmake -S . -B build/python -DCMAKE_BUILD_TYPE=Debug \
+  -DTRADING_BUILD_PYTHON=ON \
+  -DPython_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
+  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+cmake --build build/python --parallel
+ctest --test-dir build/python --output-on-failure
+
+export PYTHONPATH="$PWD/build/python"
+python -c 'import trading_core; print(trading_core.__file__)'
+python python/demo.py
+```
+
+With Python enabled, CTest runs the C++ suites and the Python integration
+suite using the configured interpreter. The default C++ build requires
+neither Python nor pybind11.
+
+The trusted host constructs an `Exchange`, registers traders, and passes each
+agent only its assigned `TradingGateway` from `exchange.create_gateway(trader_id)`.
+The gateway keeps the Exchange alive and returns independent, read-only
+snapshots and sanitized fills. Missing order and market values appear as
+`None`. This is API-level isolation for trusted Python code.

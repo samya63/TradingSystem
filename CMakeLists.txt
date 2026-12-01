@@ -6,6 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(TRADING_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TRADING_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(TRADING_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(TRADING_BUILD_PYTHON "Build the trading_core Python extension" OFF)
 
 function(trading_enable_warnings target)
     if(MSVC)
@@ -72,6 +73,17 @@ if(TRADING_ENABLE_ASAN OR TRADING_ENABLE_UBSAN)
     endif()
 endif()
 
+if(TRADING_BUILD_PYTHON)
+    find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+    set(PYBIND11_FINDPYTHON ON)
+    find_package(pybind11 CONFIG REQUIRED)
+
+    pybind11_add_module(trading_core_python MODULE bindings/trading_core.cpp)
+    set_target_properties(trading_core_python PROPERTIES OUTPUT_NAME trading_core)
+    target_link_libraries(trading_core_python PRIVATE trading_core)
+    trading_enable_warnings(trading_core_python)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     function(trading_add_test suite)
@@ -97,4 +109,11 @@ if(BUILD_TESTING)
     trading_add_test(test_portfolio)
     trading_add_test(test_risk_manager)
     trading_add_test(test_trading_gateway)
+
+    if(TRADING_BUILD_PYTHON)
+        add_test(NAME test_python_integration
+            COMMAND "${CMAKE_COMMAND}" -E env
+                "PYTHONPATH=$<TARGET_FILE_DIR:trading_core_python>"
+                "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_integration.py")
+    endif()
 endif()
