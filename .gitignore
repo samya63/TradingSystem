@@ -1,0 +1,11 @@
+build/
+__pycache__/
+.venv/
+venv/
+*.o
+*.a
+*.so
+*.exe
+.vscode/
+data/
+results/
