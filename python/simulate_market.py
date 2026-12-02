@@ -1,24 +1,40 @@
 """Run a reproducible mixed-agent market experiment in WSL."""
 
 import argparse
+import csv
 from collections import Counter
+from pathlib import Path
 
 from agents import InformedTrader, LiquidityProvider, NoiseTrader
-from simulator import MarketSimulator, MeanReverting, SimulationEvent, SimulatorConfig
+from simulator import (
+    MarketRecorder, MarketSimulator, MeanReverting, RecorderConfig, SimulationEvent, SimulatorConfig,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--events", type=int, default=10_000)
+    parser.add_argument("--record-dir", type=Path, help="write research and trader-1 exports")
     args = parser.parse_args()
     if args.events < 0:
         parser.error("--events must be non-negative")
 
+    model_params = dict(initial_value=100, long_term_mean=100, reversion_speed=0.1,
+                        volatility=0.5)
     simulator = MarketSimulator(
         SimulatorConfig(seed=42, time_step=0.1),
-        lambda seed: MeanReverting(100, long_term_mean=100, reversion_speed=0.1,
-                                   volatility=0.5, seed=seed),
+        lambda seed: MeanReverting(seed=seed, **model_params),
     )
+    recorder = None
+    if args.record_dir is not None:
+        recorder = MarketRecorder(
+            RecorderConfig(market_interval=25, portfolio_interval=100,
+                           orderbook_interval=50, depth=5),
+            metadata={"model_parameters": model_params,
+                      "strategy_parameters": "Constructor defaults for all agents"},
+        )
+        recorder.attach(simulator)
+
     trader_id = 1
     for agent_type, count in ((NoiseTrader, 20), (InformedTrader, 3), (LiquidityProvider, 4)):
         for _ in range(count):
@@ -62,6 +78,27 @@ def main() -> None:
     print(f"Aggregate cash change: {aggregate_cash:,}")
     print(f"Aggregate realized PnL: {aggregate_realized:.2f}")
     print(f"Aggregate marked PnL: {aggregate_cash + aggregate_position * mark:.2f}")
+
+    if recorder is not None:
+        recorder.detach()
+        trades = recorder.get_dataset("trades")
+        print(f"Recorded executions: {len(trades):,}")
+        print(f"Recorded requests: {len(recorder.get_dataset('orders')):,}")
+        print(f"Recorded trade quantity: {sum(row['quantity'] for row in trades):,}")
+        research = args.record_dir / "research"
+        developer = args.record_dir / "trader_1"
+        recorder.export_research(research)
+        recorder.export_trader(developer, 1)
+        with (developer / "executions.csv").open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        volume = sum(int(row["quantity"]) for row in rows)
+        if volume:
+            vwap = sum(int(row["price"]) * int(row["quantity"]) for row in rows) / volume
+            print(f"Trader 1 CSV readback: {len(rows)} executions, gross VWAP {vwap:.4f}")
+        else:
+            print("Trader 1 CSV readback: no executions")
+        print(f"Research export: {research}")
+        print(f"Developer export: {developer}")
 
 
 if __name__ == "__main__":

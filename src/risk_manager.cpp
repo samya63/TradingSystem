@@ -11,7 +11,7 @@ namespace trading
             risk_limits.max_order_notional<=0 ||
             risk_limits.max_price_deviation<0 ||
             !std::isfinite(risk_limits.max_price_deviation)
-        
+
         )
         throw std::invalid_argument("Invalid risk limits");
     }
@@ -29,11 +29,11 @@ namespace trading
             risk_limits.max_order_notional<=0 ||
             risk_limits.max_price_deviation<0 ||
             !std::isfinite(risk_limits.max_price_deviation)
-        
+
         )
         throw std::invalid_argument("Invalid risk limits");
 
-        
+
         this->risk_limits=risk_limits;
     }
 
@@ -62,8 +62,8 @@ namespace trading
         {
             if(static_cast<__int128>(portfolio.getPosition())+static_cast<__int128>(risk_context.exposure.outstanding_buy_quantity)+static_cast<__int128>(order.quantity)>risk_limits.max_long_position)
             return RiskRejectReason::LONG_POSITION_LIMIT;
-            
-            
+
+
         }
         else
         {
@@ -88,7 +88,7 @@ namespace trading
         Cash av=portfolio.getCash()-risk_context.exposure.reserved_cash;
         if(av/risk_price<order.quantity)
         return RiskRejectReason::INSUFFICIENT_CASH;
-        return RiskRejectReason::NONE;        
+        return RiskRejectReason::NONE;
 
     }
     RiskRejectReason RiskManager:: checkPriceCollar(const Order& order,const RiskContext& risk_context) const

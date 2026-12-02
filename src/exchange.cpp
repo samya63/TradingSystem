@@ -132,7 +132,7 @@ namespace trading
         else
         return getReferencePrice();
 
-        
+
     }
     RiskContext Exchange::buildRiskContext(const Order& order) const
     {
@@ -148,7 +148,7 @@ namespace trading
 
         if(!order_manager.applyTrade(trade))
         throw std::logic_error{"OMS not updated"};
-        
+
         if(!itb->second.applyTrade(trade))
         throw std::logic_error{"Buyer portfolio not updated"};
         if(trade.buyer_id!=trade.seller_id && !its->second.applyTrade(trade))
@@ -203,7 +203,67 @@ namespace trading
         throw std::logic_error("Final order status mismatch");
     }
 
-    ExecutionReport Exchange::submitOrder(const OrderRequest& request,
+    void Exchange::setRequestRecording(bool enabled)
+    {
+        recording_enabled = enabled;
+        if(!enabled)
+            recorded_requests.clear();
+    }
+
+    std::vector<RecordedRequest> Exchange::drainRecordedRequests()
+    {
+        return std::exchange(recorded_requests, {});
+    }
+
+    ExecutionReport Exchange::submitOrder(const OrderRequest& request, Timestamp timestamp)
+    {
+        if(!recording_enabled)
+            return executeOrder(request, timestamp);
+
+        recorded_requests.push_back({
+            request.trader_id, 0, request, timestamp, {}, {}, {}, {}, {},
+            ExchangeRejectReason::NONE, RiskRejectReason::NONE,
+            getOrderBook().bestBid(), getOrderBook().bestAsk(), {}
+        });
+        auto& record = recorded_requests.back();
+        auto report = executeOrder(request, timestamp);
+        record.order_id = report.order_id;
+        record.success = report.accepted;
+        record.status = report.status;
+        record.filled_quantity = report.filled_quantity;
+        record.remaining_quantity = report.remaining_quantity;
+        if(report.status == OrderStatus::CANCELLED)
+            record.cancelled_quantity = request.quantity - report.filled_quantity;
+        record.reject_reason = report.reject_reason;
+        record.risk_reject_reason = report.risk_reject_reason;
+        return report;
+    }
+
+    CancelResult Exchange::cancelOrder(TraderId trader_id, OrderId order_id)
+    {
+        if(!recording_enabled)
+            return executeCancellation(trader_id, order_id);
+
+        recorded_requests.push_back({
+            trader_id, order_id, {}, {}, {}, {}, {}, {}, {},
+            ExchangeRejectReason::NONE, RiskRejectReason::NONE, {}, {}, {}
+        });
+        auto& record = recorded_requests.back();
+        auto result = executeCancellation(trader_id, order_id);
+        record.success = result.success;
+        record.cancelled_quantity = result.cancelled_quantity;
+        record.reject_reason = result.reject_reason;
+        const auto* order = getOrder(order_id);
+        if(order && order->order.trader_id == trader_id)
+        {
+            record.status = order->order.status;
+            record.filled_quantity = order->order.filledQuantity();
+            record.remaining_quantity = order->order.remaining_quantity;
+        }
+        return result;
+    }
+
+    ExecutionReport Exchange::executeOrder(const OrderRequest& request,
                                       Timestamp timestamp)
 {
     ExecutionReport report{};
@@ -223,6 +283,8 @@ namespace trading
     Order order = createOrder(request, timestamp);
 
     report.order_id = order.id;
+    if(recording_enabled)
+        recorded_requests.back().order_id = order.id;
     report.remaining_quantity = order.quantity;
 
     if(!order_manager.registerOrder(order))
@@ -270,6 +332,8 @@ namespace trading
     for(const auto& trade : result.trades)
     {
         processTrade(trade);
+        if(recording_enabled)
+            recorded_requests.back().trades.push_back(trade);
     }
 
     // 7. Synchronize final order status
@@ -285,7 +349,7 @@ namespace trading
     return report;
 }
 
-CancelResult Exchange::cancelOrder(TraderId trader_id,
+CancelResult Exchange::executeCancellation(TraderId trader_id,
                                    OrderId order_id)
 {
     CancelResult result{};
@@ -341,10 +405,10 @@ CancelResult Exchange::cancelOrder(TraderId trader_id,
     return result;
 }
 
-        
 
-    
-    
+
+
+
 
 
 

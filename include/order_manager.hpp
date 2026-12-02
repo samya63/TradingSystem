@@ -84,7 +84,7 @@ namespace trading
 
         void clear();
 
-        
+
 
 
 

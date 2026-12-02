@@ -28,7 +28,7 @@ namespace trading
         void matchBuy(Order& incoming,MatchResult& result);
         void matchSell(Order& incoming,MatchResult& result);
 
-        
+
 
         public:
 

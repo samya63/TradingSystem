@@ -74,7 +74,7 @@ if(TRADING_ENABLE_ASAN OR TRADING_ENABLE_UBSAN)
 endif()
 
 if(TRADING_BUILD_PYTHON)
-    find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
     set(PYBIND11_FINDPYTHON ON)
     find_package(pybind11 CONFIG REQUIRED)
 

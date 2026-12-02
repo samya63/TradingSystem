@@ -46,7 +46,7 @@ namespace trading
         record.order.status=OrderStatus::PARTIALLY_FILLED;
 
     }
-    
+
     bool OrderManager::registerOrder(const Order& order)
     {
         auto it=orders.find(order.id);
@@ -206,4 +206,4 @@ namespace trading
     }
 
 
-}   
+}

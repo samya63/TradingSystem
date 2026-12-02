@@ -1,5 +1,7 @@
 """Trusted, single-threaded orchestration for a market simulation."""
 
+from __future__ import annotations
+
 import math
 from bisect import bisect_right
 from collections.abc import Callable, Mapping
@@ -9,12 +11,15 @@ from hashlib import sha256
 from itertools import accumulate
 from numbers import Real
 from random import Random
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import trading_core as tc
 from agents.agent import Agent, _Seed
 
 from .fundamental import FundamentalModel
+
+if TYPE_CHECKING:
+    from .recorder import MarketRecorder
 
 
 def _positive_real(value: float, name: str) -> float:
@@ -98,6 +103,7 @@ class _Registration:
     gateway: tc.TradingGateway
     activation_weight: float
     signal_rng: Random
+    seed: _Seed
 
 
 class MarketSimulator:
@@ -126,6 +132,7 @@ class MarketSimulator:
         self._registrations: dict[int, _Registration] = {}
         self._registering = False
         self._stepping = False
+        self._recorder: MarketRecorder | None = None
         self._event_sink: Callable[[SimulationEvent], None] | None = None
         self._scheduled_ids: tuple[int, ...] = ()
         self._cumulative_weights: tuple[int, ...] = ()
@@ -246,6 +253,8 @@ class MarketSimulator:
         self._cumulative_weights = tuple(accumulate(
             numerator * (denominator // divisor) for numerator, divisor in ratios
         ))
+        if self._recorder is not None:
+            self._recorder._initial_snapshot()
         self._state = SimulatorState.RUNNING
 
     def step(self) -> SimulationEvent:
@@ -253,7 +262,16 @@ class MarketSimulator:
         if self._state is not SimulatorState.RUNNING or self._stepping:
             raise RuntimeError("step requires a running simulator outside an activation")
 
+        recorder = self._recorder
+        if recorder is not None and not recorder._config.enabled:
+            recorder = None
+        if recorder is not None:
+            recorder._between_events()
         self._stepping = True
+        event_index = self._event_count + 1
+        delivered_signal = None
+        diagnostics: list[tuple[str, float]] | None = None
+        trader_id = None
         try:
             timestamp = self._timestamp + 1
             if timestamp >= 2**64:
@@ -281,18 +299,35 @@ class MarketSimulator:
                 if not math.isfinite(signal):
                     raise OverflowError("private signal is not finite")
                 agent.receive_signal(signal, timestamp)
-            agent.on_step(timestamp)
+                delivered_signal = signal
+            if recorder is not None and recorder._wants("diagnostics"):
+                diagnostics = []
+                agent._diagnostic_sink = lambda name, value: diagnostics.append((name, value))
+                try:
+                    agent.on_step(timestamp)
+                finally:
+                    agent._diagnostic_sink = None
+            else:
+                agent.on_step(timestamp)
 
             event = SimulationEvent(
-                self._event_count + 1, timestamp, elapsed, trader_id,
+                event_index, timestamp, elapsed, trader_id,
                 type(agent).__name__, fundamental,
             )
             self._event_count = event.event_index
         except BaseException:
             # Exchange and model mutations during the attempted event are not reversible.
             self._state = SimulatorState.FAILED
+            if recorder is not None:
+                try:
+                    recorder._failed(event_index, trader_id, delivered_signal, diagnostics)
+                except BaseException as recording_error:
+                    # Preserve the original execution exception.
+                    recorder._abort(recording_error)
             raise
         else:
+            if recorder is not None:
+                recorder._completed(event, delivered_signal, diagnostics)
             if self._event_sink is not None:
                 self._event_sink(event)
             return event
@@ -346,7 +381,8 @@ class MarketSimulator:
             if agent.get_trader_id() != trader_id or agent._gateway is not gateway:
                 raise ValueError("agent_factory must preserve the supplied trader ID and gateway")
             self._registrations[trader_id] = _Registration(
-                agent, gateway, weight, Random(self._derive_seed("signal", trader_id))
+                agent, gateway, weight, Random(self._derive_seed("signal", trader_id)),
+                bytes(seed) if isinstance(seed, bytearray) else seed,
             )
         except BaseException:
             # The exchange has no trader-removal API and the factory may have placed orders.

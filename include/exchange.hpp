@@ -52,8 +52,27 @@ namespace trading
         TraderId trader_id{0};
         bool success{false};
         Quantity cancelled_quantity{0};
-        ExchangeRejectReason reject_reason{ExchangeRejectReason::NONE};      
+        ExchangeRejectReason reject_reason{ExchangeRejectReason::NONE};
     };
+    // Trusted request journal. A missing submission denotes a cancellation.
+    struct RecordedRequest
+    {
+        TraderId trader_id;
+        OrderId order_id;
+        std::optional<OrderRequest> submission;
+        std::optional<Timestamp> timestamp;
+        std::optional<bool> success;
+        std::optional<OrderStatus> status;
+        std::optional<Quantity> filled_quantity;
+        std::optional<Quantity> remaining_quantity;
+        std::optional<Quantity> cancelled_quantity;
+        ExchangeRejectReason reject_reason;
+        RiskRejectReason risk_reject_reason;
+        std::optional<Price> best_bid_before;
+        std::optional<Price> best_ask_before;
+        std::vector<Trade> trades;
+    };
+
     class Exchange
     {
         MatchingEngine matching_engine{};
@@ -64,6 +83,11 @@ namespace trading
         SequenceNumber next_sequence{1};
         std::optional<Price> last_trade_price;
         Price initial_reference_price;
+        bool recording_enabled{false};
+        std::vector<RecordedRequest> recorded_requests;
+
+        ExecutionReport executeOrder(const OrderRequest&, Timestamp);
+        CancelResult executeCancellation(TraderId, OrderId);
 
         Order createOrder(const OrderRequest&,Timestamp);//generate exchange controlled metadata and construct the internal Order
         RiskContext buildRiskContext(const Order&) const;//retrieve outstanding exposure, reference price and market execution bound
@@ -84,6 +108,10 @@ namespace trading
         ExecutionReport submitOrder(const OrderRequest&, Timestamp);
         CancelResult cancelOrder(TraderId, OrderId);
 
+        // Trusted instrumentation, never exposed through TradingGateway.
+        void setRequestRecording(bool enabled);
+        std::vector<RecordedRequest> drainRecordedRequests();
+
         //trader information
         const Portfolio* getPortfolio(TraderId) const;
         const OrderRecord* getOrder(OrderId) const;
@@ -94,7 +122,7 @@ namespace trading
         const OrderBook& getOrderBook() const;
         std::optional<Price> getLastTradePrice() const;
         Price getReferencePrice() const;
-        
+
         //risk configuration
         const RiskLimits& getRiskLimits() const;
         void setRiskLimits(const RiskLimits&);

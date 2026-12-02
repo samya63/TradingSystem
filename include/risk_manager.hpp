@@ -13,13 +13,13 @@ namespace trading
         Position max_short_position{1000};
         Cash max_order_notional{100000};
         double max_price_deviation {0.1};
-        bool enforce_cash_limit{true};    
+        bool enforce_cash_limit{true};
     };
     struct RiskContext
     {
         TraderExposure  exposure{};
         Price reference_price{0};
-        Price estimated_execution_price{0};        
+        Price estimated_execution_price{0};
     };
     enum class RiskRejectReason:std::uint8_t
     {

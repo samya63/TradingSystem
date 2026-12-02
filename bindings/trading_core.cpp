@@ -145,10 +145,55 @@ PYBIND11_MODULE(trading_core, module)
         .def("get_market_snapshot", &TradingGateway::getMarketSnapshot,
              py::arg("timestamp"), py::arg("depth"));
 
+    py::class_<Trade>(module, "RecordedTrade")
+        .def_readonly("id", &Trade::id)
+        .def_readonly("buy_order_id", &Trade::buy_order_id)
+        .def_readonly("sell_order_id", &Trade::sell_order_id)
+        .def_readonly("buyer_id", &Trade::buyer_id)
+        .def_readonly("seller_id", &Trade::seller_id)
+        .def_readonly("price", &Trade::price)
+        .def_readonly("quantity", &Trade::quantity)
+        .def_readonly("timestamp", &Trade::timestamp)
+        .def_readonly("sequence", &Trade::sequence)
+        .def_readonly("aggressor_side", &Trade::aggressor_side);
+
+    py::class_<RecordedRequest>(module, "RecordedRequest")
+        .def_readonly("trader_id", &RecordedRequest::trader_id)
+        .def_readonly("order_id", &RecordedRequest::order_id)
+        .def_readonly("timestamp", &RecordedRequest::timestamp)
+        .def_readonly("success", &RecordedRequest::success)
+        .def_readonly("status", &RecordedRequest::status)
+        .def_readonly("filled_quantity", &RecordedRequest::filled_quantity)
+        .def_readonly("remaining_quantity", &RecordedRequest::remaining_quantity)
+        .def_readonly("cancelled_quantity", &RecordedRequest::cancelled_quantity)
+        .def_readonly("reject_reason", &RecordedRequest::reject_reason)
+        .def_readonly("risk_reject_reason", &RecordedRequest::risk_reject_reason)
+        .def_readonly("best_bid_before", &RecordedRequest::best_bid_before)
+        .def_readonly("best_ask_before", &RecordedRequest::best_ask_before)
+        .def_readonly("trades", &RecordedRequest::trades)
+        .def_property_readonly("side", [](const RecordedRequest& row) -> std::optional<Side> {
+            if(row.submission) return row.submission->side;
+            return std::nullopt;
+        })
+        .def_property_readonly("order_type", [](const RecordedRequest& row) -> std::optional<OrderType> {
+            if(row.submission) return row.submission->type;
+            return std::nullopt;
+        })
+        .def_property_readonly("requested_price", [](const RecordedRequest& row) -> std::optional<Price> {
+            if(row.submission && row.submission->type == OrderType::LIMIT) return row.submission->price;
+            return std::nullopt;
+        })
+        .def_property_readonly("requested_quantity", [](const RecordedRequest& row) -> std::optional<Quantity> {
+            if(row.submission) return row.submission->quantity;
+            return std::nullopt;
+        });
+
     py::class_<Exchange>(module, "Exchange")
         .def(py::init<const RiskLimits&, Price>(),
              py::arg("risk_limits"), py::arg("initial_reference_price"))
         .def("register_trader", &Exchange::registerTrader, py::arg("trader_id"), py::arg("initial_cash"))
+        .def("set_request_recording", &Exchange::setRequestRecording, py::arg("enabled"))
+        .def("drain_recorded_requests", &Exchange::drainRecordedRequests)
         .def("has_trader", &Exchange::hasTrader, py::arg("trader_id"))
         .def("trader_count", &Exchange::traderCount)
         .def("get_risk_limits", [](const Exchange& exchange) { return exchange.getRiskLimits(); })

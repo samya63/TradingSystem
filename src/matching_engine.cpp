@@ -2,10 +2,10 @@
 #include <algorithm>
 namespace trading
 {
-    //verifies fresh order 
+    //verifies fresh order
     bool MatchingEngine::isValidOrder(const Order& order) const
     {
-        if(((order.type==OrderType::LIMIT)&&order.price<=0) || 
+        if(((order.type==OrderType::LIMIT)&&order.price<=0) ||
             order.quantity<=0||
             order.status!=OrderStatus::NEW||
             (!order.isBuy() && !order.isSell())||
@@ -15,7 +15,7 @@ namespace trading
         if(book.contains(order.id))
         return false;
         return true;
-        
+
 
     }
 
@@ -37,7 +37,7 @@ namespace trading
             return true;
         }
         return false;
-        
+
 
     }
 
@@ -75,7 +75,7 @@ namespace trading
             resting.status=OrderStatus::FILLED;
         else
             resting.status=OrderStatus::PARTIALLY_FILLED;
-        
+
 
         return t;
 
@@ -113,7 +113,7 @@ namespace trading
 
     MatchResult MatchingEngine::processOrder(Order order)
     {
-        
+
         if(!isValidOrder(order))
         return {order.id,OrderStatus::REJECTED,0,order.remaining_quantity,std::vector<Trade>{}};
 
@@ -147,7 +147,7 @@ namespace trading
             book.insert(order);
         }
         r.status=order.status;
-        return r;       
+        return r;
 
     }
 

@@ -99,7 +99,7 @@ namespace trading
             {
                 avg_entry_price=(avg_entry_price*position+trade.notional())/(trade.quantity+position);
                 position+=trade.quantity;
-                cash-=trade.notional();                
+                cash-=trade.notional();
             }
             else if(trader_id==trade.seller_id)
             {
@@ -127,7 +127,7 @@ namespace trading
             {
                 avg_entry_price=(avg_entry_price*(-position)+trade.notional())/(trade.quantity-position);
                 position-=trade.quantity;
-                cash+=trade.notional();                
+                cash+=trade.notional();
             }
             else if(trader_id==trade.buyer_id)
             {

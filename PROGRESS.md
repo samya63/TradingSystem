@@ -2,9 +2,9 @@
 
 ## Current work
 
-- **Phase 3, Task 40 — Market Data and Event Recorder.** Next task, awaiting the owner's instruction.
-- **Completed.** Phase 1 (`v0.1.0`), Phase 2 (`v0.2.0`), Task 34 (fundamental models), Task 35 (base Agent), Task 36 (NoiseTrader), Task 37 (InformedTrader), Task 38 (LiquidityProvider), Task 39.1 (simulator initialization), Task 39.2 (event execution, scheduling, clock, and private signals), and Task 39.3 (batch execution and trusted inspection).
-- **Pending.** Task 40 recorder, Task 41 simulation integration tests, and the Phase 3.5 research platform.
+- **Phase 3 complete.** Tasks 34–41 completed, including Task 41 final validation and stress testing.
+- **Next.** Review the candidate before publishing `v0.3.0`, then begin Phase 4 quantitative strategies when directed.
+- **Roadmap.** Phase 3.5 was cancelled. CSV/JSON exports support independent analysis.
 
 ## Recent decisions and checkout findings
 
@@ -25,38 +25,46 @@
 
 - Task 39.2 added one weighted activation per event in stable trader-ID order, integer event timestamps with elapsed time computed from the configured step, and per-trader Gaussian signal delivery. Unexpected execution errors leave the simulator failed and preserve any partial mutations.
 
-- Task 39.3 added bounded batches, trusted inspection, and a synchronous post-commit event sink. A sink error propagates with the event counted and the simulator still running. The 27-trader demo reproduced identical results across two 10,000-event runs. The Task 40 instrumentation audit and finalized Phase 3.5 roadmap are in `PROJECT_CONTEXT.md`.
+- Task 39.3 added bounded batches, trusted inspection, and a synchronous post-commit event sink. A sink error propagates with the event counted and the simulator still running. The 27-trader demo reproduced identical results across two 10,000-event runs. The instrumentation audit informed the Task 40 native journal.
+
+- Task 40 added trusted native journaling, sampled market and trader data, private signals and diagnostics, and CSV/JSON exports with a separate developer schema. The recorder demo exported 11,958 requests and 4,802 executions over 10,000 events.
+
+- Task 41 added independent CSV ledger checks, per-event financial and order book invariant checks, a fresh-build CI matrix, and a reproducible performance benchmark. Default snapshot intervals are now 10/100/100 at depth 5. Marked PnL uses integer cash change before floating-point marking.
 
 ## Latest verified tests
 
-2026-12-02 in WSL. Python used the existing Python 3.12.3 virtual environment and compiled extension. C++ tests used a fresh Debug build.
+2026-12-02 in WSL2, using GCC 13.3.0, CMake 3.28.3, CPython 3.12.3,
+and pybind11 3.1.0. Local configurations used warnings-as-errors.
 
-| Suite | Passed |
-|---|---:|
-| C++ regressions | 131 cases across 8 CTest suites |
-| Python integration | 9 |
-| Fundamental models | 17 |
-| Base Agent | 10 |
-| NoiseTrader | 24 |
-| InformedTrader | 13 |
-| LiquidityProvider | 20 |
-| Simulator initialization | 13 |
-| Simulator execution | 16 |
-| Simulator batch execution and trusted inspection | 6 |
-| **Total** | **259** |
+| Configuration | Verified results |
+|---|---|
+| Debug, Python disabled | 8 CTest suites, 131 C++ cases |
+| Release, Python disabled | 8 CTest suites, 131 C++ cases |
+| Release, Python enabled | 9 CTest suites (8 native plus the binding integration suite), 144 Python cases total |
+| Debug, Python enabled, clean source copy | 9 CTest suites (8 native plus bindings), 144 Python cases total |
+| Debug, combined ASan/UBSan, Python disabled | All 8 native suites and 131 cases passed outside the sandbox with leak detection enabled |
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python:build/python .venv/bin/python -m unittest discover -s tests
-regression_dir=$(mktemp -d /tmp/tradingsystem-task393-XXXXXX)
-cmake -S . -B "$regression_dir" -DCMAKE_BUILD_TYPE=Debug
-cmake --build "$regression_dir" --parallel 4
-ctest --test-dir "$regression_dir" --output-on-failure -V
-```
+Python count includes 9 binding tests, 17 fundamental tests, 10 Agent
+tests, 24 NoiseTrader tests, 13 InformedTrader tests, 20 LiquidityProvider
+tests, 35 simulator tests, 12 recorder tests, and 4 phase integration tests.
+The in-sandbox sanitizer run failed because LeakSanitizer cannot run under the
+sandbox tracer. All eight suites also passed in the sandbox with
+`ASAN_OPTIONS=detect_leaks=0`. The clean-source verification copied tracked
+and candidate source files to a fresh directory without existing build or
+environment artifacts. Python 3.10 is covered by the CI configuration and was
+unavailable for local execution. The hosted workflow has not run locally.
 
-The existing `build/debug/DartConfiguration.tcl` stores the uppercase Windows-mount path as `BuildDirectory`. Both spellings resolve to the same directory, but a write probe through the cached spelling returned a read-only filesystem error under the current sandbox. The lowercase workspace path accepted the probe. The fresh build under `/tmp` let CTest write its logs and run all suites.
+## Benchmark and release notes
 
-## Blockers, limitations, and next steps
+See [benchmarks/README.md](benchmarks/README.md) for the exact measurements and commands. All four snapshot intervals and the selected-trader run produced the same exact order and trade CSVs on the seeded 10,000-event workload. Capturing three portfolios instead of thirty at interval 1 reduced peak RSS from 273.1 MiB to 81.8 MiB. The million-event headless and sparse recorded runs matched final state and finished in 214.47 s and 327.29 s. The recorded run peaked at 1,082.8 MiB RSS and exported 152.20 MiB in 5.88 s.
 
-- No blocker for Task 39 completion. Task 40 is next and requires a trusted capture interface for full trades and request outcomes.
-- The completed-event sink can collect post-activation snapshots. Event-exact fills, cancellations, order transitions, and private signals require instrumentation at their source.
-- Use bounded batches for interactive execution. Restart with a fresh simulator and the same configuration and registrations. Saved configuration formats, capture storage, and the dashboard remain future work.
+The release audit found no tracked build outputs, environments, or generated
+datasets. A targeted scan found no common credential signatures in source.
+All 19 native stub classes and their members matched the compiled extension.
+Documentation now avoids machine-specific repository paths and declares the
+Python version requirement consistently.
+
+Before publishing `v0.3.0`, review the uncommitted release candidate, verify
+the hosted CI matrix, and decide on licensing and release metadata. Phase 4
+begins with quantitative strategy work. The validation establishes a research
+baseline and does not certify production use.

@@ -47,8 +47,8 @@ namespace trading
             order.remaining_quantity>order.quantity ||
              order.remaining_quantity<=0)
         return false;
-        
-        
+
+
         if(order.side==Side::BUY)
         {
             auto& booklist=BidBook[order.price];
@@ -136,7 +136,7 @@ namespace trading
         }
         return std::nullopt;
 
-        
+
     }
     std::optional<Price> OrderBook::spread() const
     {

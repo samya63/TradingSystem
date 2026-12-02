@@ -1,5 +1,8 @@
+import math
 import random
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from numbers import Real
 from typing import Optional, Union
 
 import trading_core as tc
@@ -26,6 +29,7 @@ class Agent(ABC):
         self._trader_id = trader_id
         self._gateway = gateway
         self._rng = random.Random(seed)
+        self._diagnostic_sink: Callable[[str, float], None] | None = None
 
     def get_trader_id(self) -> int:
         """Return the agent's trader ID."""
@@ -71,6 +75,23 @@ class Agent(ABC):
         """Attempt to cancel each active order and return every result."""
         active_orders = self.get_active_orders()
         return [self.cancel_order(snapshot.order.id) for snapshot in active_orders]
+
+    def record_diagnostic(self, name: str, value: float) -> None:
+        """Publish a finite numeric indicator when diagnostic recording is active."""
+        if not isinstance(name, str):
+            raise TypeError("diagnostic name must be a string")
+        if not name.strip():
+            raise ValueError("diagnostic name must not be empty")
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError("diagnostic value must be a real number")
+        try:
+            number = float(value)
+        except OverflowError as error:
+            raise ValueError("diagnostic value must be finite") from error
+        if not math.isfinite(number):
+            raise ValueError("diagnostic value must be finite")
+        if self._diagnostic_sink is not None:
+            self._diagnostic_sink(name, number)
 
     @abstractmethod
     def on_step(self, timestamp: int) -> None:

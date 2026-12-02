@@ -12,7 +12,7 @@
 namespace trading
 {
     struct OrderLocation
-    {        
+    {
         Price price{0};
         std::list<Order>::iterator it{};
         Side side{Side::BUY};
@@ -21,7 +21,7 @@ namespace trading
     class OrderBook
     {
         friend class MatchingEngine;
-        
+
         std::map<Price,std::list<Order>> AskBook{};//askbook
         std::map<Price,std::list<Order>,std::greater<Price>> BidBook{};//bidbook
         std::unordered_map<OrderId,OrderLocation> OrderIndex{};//orderindex
@@ -50,7 +50,7 @@ namespace trading
         bool empty() const;
         void clear();
         std::optional<Price> estimateMarketBuyPrice(Quantity) const;
-    
+
 
     };
 }

@@ -10,7 +10,7 @@ The C++ exchange is synchronous, single-threaded, and single-asset, with integer
 
 ## Environment and commands
 
-Work from the nested repository root at `<repo-root>` in WSL. Use VS Code connected to WSL, CMake 3.20+, and a C++20 GCC or Clang toolchain with `__int128` support. Reuse the existing WSL `.venv` and build directories. `trading_core` is this repository's pybind11 extension, built into `build/python`.
+Work from the repository directory containing `CMakeLists.txt` in WSL or Linux. Use Python 3.10+, CMake 3.20+, and a C++20 GCC or Clang toolchain with `__int128` support. Reuse the existing WSL `.venv` and build directories. `trading_core` is this repository's pybind11 extension, built into `build/python`.
 
 ```bash
 source .venv/bin/activate

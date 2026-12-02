@@ -1,6 +1,6 @@
 //this file defines the fundamental data types used throughout the trading system
 
-#pragma once 
+#pragma once
 #include <cstdint>
 namespace trading
 {
