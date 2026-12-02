@@ -1,0 +1,77 @@
+import random
+from abc import ABC, abstractmethod
+from typing import Optional, Union
+
+import trading_core as tc
+
+
+_Seed = Union[int, float, str, bytes, bytearray, None]
+
+
+class Agent(ABC):
+    """Base class for a trader scheduled by the simulator.
+
+    The simulator must supply the trader's registered ID and matching gateway.
+    The gateway does not expose its bound ID for the agent to verify.
+    """
+
+    def __init__(self, trader_id: int, gateway: tc.TradingGateway, seed: _Seed = None) -> None:
+        if not isinstance(trader_id, int):
+            raise TypeError("trader_id must be an integer")
+        if not 0 <= trader_id < 2**64:
+            raise ValueError("trader_id must be in the unsigned 64-bit range")
+        if not isinstance(gateway, tc.TradingGateway):
+            raise TypeError("gateway must be a TradingGateway")
+
+        self._trader_id = trader_id
+        self._gateway = gateway
+        self._rng = random.Random(seed)
+
+    def get_trader_id(self) -> int:
+        """Return the agent's trader ID."""
+        return self._trader_id
+
+    def get_market_snapshot(self, timestamp: int, depth: int = 5) -> tc.MarketSnapshot:
+        """Return public market data with up to depth price levels per side."""
+        return self._gateway.get_market_snapshot(timestamp, depth)
+
+    def get_portfolio(self) -> tc.PortfolioSnapshot:
+        """Return this trader's portfolio snapshot."""
+        return self._gateway.get_portfolio()
+
+    def get_exposure(self) -> tc.ExposureSnapshot:
+        """Return this trader's outstanding exposure and cash reservations."""
+        return self._gateway.get_exposure()
+
+    def get_active_orders(self) -> list[tc.OrderSnapshot]:
+        """Return snapshots of this trader's active orders."""
+        return self._gateway.get_active_orders()
+
+    def get_order(self, order_id: int) -> Optional[tc.OrderSnapshot]:
+        """Return this trader's order snapshot, or None if unavailable."""
+        return self._gateway.get_order(order_id)
+
+    def submit_limit_order(
+        self, side: tc.Side, price: int, quantity: int, timestamp: int
+    ) -> tc.ExecutionReport:
+        """Submit a limit order and return the gateway's execution report."""
+        return self._gateway.submit_limit_order(side, price, quantity, timestamp)
+
+    def submit_market_order(
+        self, side: tc.Side, quantity: int, timestamp: int
+    ) -> tc.ExecutionReport:
+        """Submit a market order and return the gateway's execution report."""
+        return self._gateway.submit_market_order(side, quantity, timestamp)
+
+    def cancel_order(self, order_id: int) -> tc.CancelResult:
+        """Request cancellation of this trader's order."""
+        return self._gateway.cancel_order(order_id)
+
+    def cancel_all_orders(self) -> list[tc.CancelResult]:
+        """Attempt to cancel each active order and return every result."""
+        active_orders = self.get_active_orders()
+        return [self.cancel_order(snapshot.order.id) for snapshot in active_orders]
+
+    @abstractmethod
+    def on_step(self, timestamp: int) -> None:
+        """Act when scheduled by the simulator at the given exchange timestamp."""
