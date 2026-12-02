@@ -11,8 +11,8 @@ See [AGENTS.md](AGENTS.md) for standing instructions. See [PROGRESS.md](PROGRESS
 | `typings/trading_core.pyi`, `.vscode/settings.json` | Static binding types and WSL workspace import paths |
 | `python/demo.py` | Python exchange example |
 | `python/simulator/fundamental.py` | Implemented fundamental value models |
-| `python/agents/agent.py` | Implemented base agent, exported from `agents` |
-| `tests/` | C++ regressions, Python bindings integration, fundamental model tests, and base agent tests |
+| `python/agents/` | Base Agent, NoiseTrader, InformedTrader, and LiquidityProvider, exported from `agents` |
+| `tests/` | C++ regressions, Python bindings integration, fundamental model tests, and agent tests |
 | `CMakeLists.txt`, `README.md` | Build and test configuration and usage |
 
 A trusted Python host registers traders and creates gateways. Agents submit actions through their gateways, which call the C++ exchange and return execution reports and trader-scoped state. Public market snapshots expose aggregated price levels. The planned simulator will own scheduling, fundamental value evolution, and information distribution. The planned trusted recorder will collect market and trader data.
@@ -100,9 +100,9 @@ Current phase.
 | 34 | Fundamental Value Models | Complete |
 | 35 | Base Agent Interface | Complete |
 | 36 | Noise Trader | Complete |
-| 37 | Informed Trader | Next |
-| 38 | Liquidity Provider | Pending |
-| 39 | Market Simulator | Pending |
+| 37 | Informed Trader | Complete |
+| 38 | Liquidity Provider | Complete |
+| 39 | Market Simulator and Scheduler | Next |
 | 40 | Market Recorder | Pending |
 | 41 | Integration Tests | Pending |
 
@@ -314,23 +314,45 @@ Market snapshots are current observations, not historical queries.
 
 Portfolio and order snapshots do not update automatically. Retrieve fresh snapshots when necessary.
 
+## Completed task — Task 37: InformedTrader
+
+`InformedTrader(trader_id, gateway, signal_noise=2.0, min_edge=2.0, min_quantity=1, max_quantity=10, seed=None)` inherits from `Agent` and is exported from `agents`. Noise and edge are finite non-negative reals. Quantities are positive integers in ascending order. Numeric parameters reject booleans.
+
+- `get_signal_noise() -> float` returns the standard deviation configured for this agent.
+- `receive_signal(signal: float, timestamp: int) -> None` accepts a finite estimate, including negative estimates, and an unsigned 64-bit timestamp. The latest delivery replaces the previous one. Older deliveries raise `ValueError` even after consumption. A new delivery for the same timestamp is allowed.
+- `on_step(timestamp)` acts only when the pending signal matches the step timestamp exactly. It consumes that signal once, including for idle decisions and rejected orders.
+- With a depth-one snapshot and private estimate `S`, buy when `S - best_ask > min_edge` or sell when `best_bid - S > min_edge`. Empty or missing sides provide no execution opportunity. The threshold uses executable prices.
+- Draw the desired quantity uniformly from the inclusive configured bounds using the inherited RNG. Cap it at the quantity on the executable best level, even if this puts the order below `min_quantity`. Submit at most one positive market order per step. The synchronous exchange and immediate snapshot-to-submit path keep the order from sweeping deeper levels. Risk decisions and portfolio state stay with the exchange.
+
+The agent holds one pending estimate. The simulator should schedule timestamps in order and deliver each estimate immediately before its corresponding step. The strategy does not model inventory or fees. Task 37 verification passed 73 Python tests and 131 C++ regression cases. See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for commands and coverage.
+
+## Completed task — Task 38: LiquidityProvider
+
+`LiquidityProvider(trader_id, gateway, reference_price=100, half_spread=2.0, quote_quantity=10, inventory_limit=50, inventory_sensitivity=0.1, seed=None)` inherits from `Agent` and is exported from `agents`.
+
+| Parameter | Meaning |
+|---|---|
+| `trader_id`, `gateway` | Registered trader and its matching gateway |
+| `reference_price` | Positive integer fallback when the public book and trade history supply no price |
+| `half_spread` | Positive finite distance from the reservation price before rounding and passive constraints |
+| `quote_quantity` | Positive integer target size per side |
+| `inventory_limit` | Positive integer strategy-level position bound |
+| `inventory_sensitivity` | Finite non-negative price adjustment per inventory unit |
+| `seed` | Standard Agent seed. The current quote policy is deterministic and makes no random draws |
+
+Every step cancels the trader's existing active orders. Any failed cancellation stops replacement for that activation. After successful cancellations, it reads fresh market, portfolio, and exposure snapshots. It uses the first available public price in this order: mid-price, last trade, best bid, best ask, configured reference. This keeps stale own quotes out of the valuation snapshot.
+
+With fair value `F_hat`, signed position `Q`, inventory sensitivity `gamma`, and half-spread `h`, the reservation price is `r = F_hat - gamma * Q`. The candidate bid is `floor(r - h)` and candidate ask is `ceil(r + h)`. A long position lowers the reservation price, a short position raises it, and zero sensitivity gives fixed-spread candidates before constraints.
+
+Prices use positive integer ticks. The bid stays below the current best ask and the ask stays above the current best bid. The ask also stays above the proposed bid, including when both candidates hit the minimum tick. Quotes may improve the best price on their own side. An ask at tick 1 leaves no valid bid. Non-finite pricing skips replacement, and individual sides with prices or quantities outside the signed 64-bit gateway range are skipped.
+
+The agent sizes bids as `max(0, min(q, L - Q - E_buy))` and asks as `max(0, min(q, L + Q - E_sell))`. Here `q` is target size, `L` is the inventory limit, and `E_buy` and `E_sell` are outstanding quantities. This suppresses further accumulation at the limit while permitting inventory-reducing orders. It submits at most one positive-sized bid and ask, in that order. One rejection leaves the other side eligible, and neither side is retried. The synchronous exchange and the precomputed one-tick separation keep the second submission passive.
+
+This baseline uses linear inventory skew. A full Avellaneda–Stoikov model and selective refresh with queue-priority preservation remain future strategy work. Spread capture does not guarantee profitability because of inventory risk and adverse selection. Task 38 verification passed 93 Python tests and 131 C++ regression cases. See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for commands.
+
 ## Planned future work
 
-### Task 37 — InformedTrader
-
-Model agents with access to private noisy signals of the fundamental value.
-
-Study information asymmetry, price discovery and adverse selection.
-
-The true fundamental model must remain inaccessible to ordinary agents.
-
-### Task 38 — LiquidityProvider
-
-Implement baseline market-making behaviour.
-
-Study bid-ask spreads, inventory risk, reservation prices and quote management.
-
-### Task 39 — Simulator
+### Task 39 — Market Simulator and Scheduler
 
 Coordinate:
 
@@ -341,6 +363,10 @@ Coordinate:
 - Gateway creation.
 - Information distribution.
 - Reproducible seeded simulations.
+
+Before scheduling an informed trader, the trusted simulator computes its private estimate `S(i,t) = F(t) + epsilon(i,t)`. Draw independent Gaussian noise with mean zero and standard deviation from `get_signal_noise()` using the simulator's seeded RNG. Call `receive_signal(S, exchange_timestamp)` before `on_step(exchange_timestamp)`. Keep the true value and fundamental model in the trusted simulator. The agent uses its own RNG only for order sizing.
+
+Register each LiquidityProvider and pass its matching trader-specific gateway. Schedule `on_step(exchange_timestamp)` in a reproducible order, with each activation running to completion before the next agent acts. The provider uses public market data and its own exchange snapshots, so the simulator supplies no private estimate.
 
 Floating-point fundamental-model time must be mapped consistently to integer exchange timestamps. The exact timestamp unit has not been finalized.
 
@@ -368,5 +394,5 @@ Avoid premature optimization.
 
 - Exchange time uses integer timestamps and fundamental-model time uses floating-point increments. The simulator's timestamp unit and conversion policy are still open.
 - The gateway provides API-level isolation for trusted agents. The simulator must pair each registered ID with its matching gateway because the gateway exposes no bound trader ID.
-- InformedTrader is next. The remaining concrete agents, simulator, recorder, and simulator integration tests are planned.
+- Task 39, Market Simulator and Scheduler, is next. The recorder and simulation integration tests are planned.
 - See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for the dated verification baseline and reproduction commands.

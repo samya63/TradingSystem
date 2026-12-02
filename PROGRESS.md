@@ -2,9 +2,9 @@
 
 ## Current work
 
-- **Phase 3, Task 37 — InformedTrader.** Next task, awaiting the owner's instruction.
-- **Completed.** Phase 1 (`v0.1.0`), Phase 2 (`v0.2.0`), Task 34 (fundamental models), Task 35 (base Agent), and Task 36 (NoiseTrader).
-- **Pending.** Tasks 37–41 cover InformedTrader, LiquidityProvider, the simulator, the recorder, and simulation integration tests.
+- **Phase 3, Task 39 — Market Simulator and Scheduler.** Next task, awaiting the owner's instruction.
+- **Completed.** Phase 1 (`v0.1.0`), Phase 2 (`v0.2.0`), Task 34 (fundamental models), Task 35 (base Agent), Task 36 (NoiseTrader), Task 37 (InformedTrader), and Task 38 (LiquidityProvider).
+- **Pending.** Tasks 39–41 cover the simulator and scheduler, recorder, and simulation integration tests.
 
 ## Recent decisions and checkout findings
 
@@ -17,6 +17,10 @@
 
 - Task 36.4 implemented random cancellation of one own active order. Task 36.5 sorts the active order IDs before drawing from the inherited RNG, validates constructor inputs and copied action weights, and exports `NoiseTrader` from `agents`.
 
+- Task 37 added InformedTrader with one-use private signals, strict executable-price thresholds, and market orders capped at best-level liquidity. Task 39 owns seeded Gaussian signal generation and delivery before each informed trader's scheduled step.
+
+- Task 38 added LiquidityProvider. It cancels existing orders, prices from fresh public data, skews quotes using current inventory, and sizes both sides using outstanding exposure. It stops replacement after a failed cancellation and otherwise attempts valid quotes bid first, ask second.
+
 ## Latest verified tests
 
 2026-12-02 in WSL. Python used the existing Python 3.12.3 virtual environment and compiled extension. C++ tests used a fresh Debug build.
@@ -28,11 +32,13 @@
 | Fundamental models | 17 |
 | Base Agent | 10 |
 | NoiseTrader | 24 |
-| **Total** | **191** |
+| InformedTrader | 13 |
+| LiquidityProvider | 20 |
+| **Total** | **224** |
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python:build/python .venv/bin/python -m unittest discover -s tests
-regression_dir=$(mktemp -d /tmp/tradingsystem-task36-XXXXXX)
+regression_dir=$(mktemp -d /tmp/tradingsystem-task38-XXXXXX)
 cmake -S . -B "$regression_dir" -DCMAKE_BUILD_TYPE=Debug
 cmake --build "$regression_dir" --parallel 4
 ctest --test-dir "$regression_dir" --output-on-failure -V
@@ -42,6 +48,7 @@ The existing `build/debug/DartConfiguration.tcl` stores the uppercase Windows-mo
 
 ## Blockers, limitations, and next steps
 
-- No blocker for Task 37. The simulator's timestamp unit and conversion policy are open for Task 39.
-- NoiseTrader ignores inventory and profitability, uses public market data and its own orders, and leaves risk decisions to the exchange. Seeded replay assumes identical market inputs and scheduling. Prices and quantities submitted through the bindings must fit their signed 64-bit types.
-- Next, follow the owner's direction on Task 37 (InformedTrader). The planned strategy receives a private noisy signal of fundamental value from the trusted host.
+- No blocker for Task 39. Await the owner's direction on the simulator and scheduler.
+- InformedTrader holds one pending estimate, uses best-level liquidity only, and leaves risk and accounting to the exchange. Seeded replay requires identical signal deliveries, market inputs, and scheduling.
+- LiquidityProvider uses a full cancel-and-replace refresh and linear inventory skew. Inventory risk and adverse selection can outweigh captured spread. Task 39 should schedule it synchronously using its own gateway and public observations.
+- In Task 39, generate each informed trader's signal using the trusted simulator's seeded RNG, then deliver it with the exact exchange timestamp before the agent's step. The simulator timestamp unit and conversion policy are still open.
