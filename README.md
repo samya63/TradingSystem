@@ -3,14 +3,44 @@
 A single-asset exchange simulator with order matching, risk checks, portfolio
 accounting, market snapshots, and trader-specific gateways.
 
-## Build and test
+## Install from source
 
-Use CMake 3.20 or later and a C++20 compiler with `__int128` support, such as
-GCC or Clang on Linux or WSL. Run these commands from the directory containing
-`CMakeLists.txt`.
+Linux and WSL2 are the initial targets. The verified release environment is
+Ubuntu 24.04 on WSL2 x86-64 with GCC 13.3, CMake 3.28, and CPython 3.12.
+Hosted Linux CI is configured for Python 3.10 and 3.12.
+
+- **Native exchange:** CMake 3.20 or newer, a build tool such as Make or
+  Ninja, and a C++20 compiler with `__int128` support on the target. The
+  risk engine uses this compiler extension for intermediate arithmetic.
+- **Optional Python bindings and simulator:** Python 3.10 or newer with
+  matching development headers and virtual environment support.
+  `requirements-build.txt` pins the binding build dependency. The Python
+  simulator and recorder otherwise use the standard library.
+- **Optional editor tools:** VS Code and Pylance can use the workspace-relative
+  settings and type stubs. Any editor or terminal can drive the build.
+
+macOS is unverified. Recent Apple Clang is a candidate on targets that provide
+both the required C++20 features and `__int128`. Native Windows with MSVC is
+outside the support target because the risk engine requires `__int128`.
+Windows users can build inside WSL2. Alternative native Windows toolchains
+remain unverified.
+
+On Ubuntu or WSL2 Ubuntu, the native prerequisites are
+`git build-essential cmake`. Add `python3 python3-dev python3-venv` for the
+Python build and make sure the interpreter is at least Python 3.10.
+
+Set `REPOSITORY_URL` to the Git URL supplied by the maintainer or use a source
+archive. Run the remaining commands from the directory with `CMakeLists.txt`.
 
 ```sh
-cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
+git clone "$REPOSITORY_URL" TradingSystem
+cd TradingSystem
+```
+
+### Build and test the native exchange
+
+```sh
+cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug -DTRADING_BUILD_PYTHON=OFF
 cmake --build build/debug --parallel
 ctest --test-dir build/debug --output-on-failure
 ```
@@ -37,27 +67,31 @@ with `-DBUILD_TESTING=OFF`.
 
 ## Python bindings
 
-The Python extension is optional. From the project directory in WSL, use a
-Linux Python 3.10 or later with its development headers and venv support. On
-Ubuntu, the required tools are available as `build-essential`, `cmake`,
-`python3-dev`, and `python3-venv`.
+Create a local environment and install the declared dependency into it.
+CMake queries the selected interpreter for its installed pybind11 CMake
+package. To override that discovery with another installation, pass
+`-Dpybind11_DIR="/path/to/pybind11/cmake"` explicitly.
 
 ```sh
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install pybind11==3.1.0
+. .venv/bin/activate
+python -m pip install -r requirements-build.txt
 
-cmake -S . -B build/python -DCMAKE_BUILD_TYPE=Debug \
+cmake -S . -B build/python -DCMAKE_BUILD_TYPE=Release \
   -DTRADING_BUILD_PYTHON=ON \
-  -DPython_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
-  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+  -DPython_EXECUTABLE="$(command -v python)"
 cmake --build build/python --parallel
 ctest --test-dir build/python --output-on-failure
 
-export PYTHONPATH="$PWD/build/python"
-python -c 'import trading_core; print(trading_core.__file__)'
+export PYTHONPATH="$PWD/python:$PWD/build/python"
+python -m unittest discover -s tests
 python python/demo.py
 ```
+
+Use a fresh build directory when changing Python interpreters or compilers.
+The compiled extension belongs to the interpreter and platform used to
+build it. Keep shell path expansions quoted when the checkout path contains
+spaces.
 
 With Python enabled, CTest runs the C++ suites and the Python integration
 suite using the configured interpreter. The default C++ build requires
@@ -71,13 +105,12 @@ snapshots and sanitized fills. Missing order and market values appear as
 
 ## Run a headless market simulation
 
-From the TradingSystem root in WSL, use the existing virtual environment and
-compiled Python extension. The demo uses a mean-reverting fundamental model
+With the virtual environment active and `PYTHONPATH` set as above, run from
+the repository root. The demo uses a mean-reverting fundamental model
 and 27 traders with a fixed seed.
 
 ```sh
-PYTHONPATH=python:build/python .venv/bin/python python/simulate_market.py --events 10000
-PYTHONPATH=python:build/python .venv/bin/python -m unittest discover -s tests
+python python/simulate_market.py --events 10000
 ```
 
 The demo prints activation counts, final quotes, positions, cash, realized PnL,
@@ -115,8 +148,8 @@ counted. Resume with a later call after resolving the sink error. Market and
 trader inspections return snapshots. The gateway-backed market inspection
 requires at least one registered trader.
 
-See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the full API, recorder audit,
-and research-platform roadmap.
+See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the full API, recorder audit, and
+project roadmap.
 
 ## Market Data and Event Recorder
 
@@ -124,23 +157,16 @@ The optional recorder uses the standard library. Phase 3.5 was cancelled.
 Use the CSV and JSON exports with external tools such as Python, Pandas,
 NumPy, or Jupyter.
 
-Build a fresh native extension and run the demo from the repository root in WSL:
+Run the recorded simulation after building the bindings and setting
+`PYTHONPATH` as above:
 
 ```sh
-recorder_build=$(mktemp -d /tmp/tradingsystem-task40-XXXXXX)
-cmake -S . -B "$recorder_build" -DCMAKE_BUILD_TYPE=Debug -DTRADING_BUILD_PYTHON=ON \
-  -DPython_EXECUTABLE="$PWD/.venv/bin/python" \
-  -Dpybind11_DIR="$(.venv/bin/python -m pybind11 --cmakedir)"
-cmake --build "$recorder_build" --parallel 4
-experiment=$(mktemp -d /tmp/tradingsystem-experiment-XXXXXX)
-PYTHONPATH="python:$recorder_build" .venv/bin/python python/simulate_market.py \
-  --events 10000 --record-dir "$experiment"
+experiment=$(mktemp -d "${TMPDIR:-/tmp}/TradingSystem experiment.XXXXXX")
+python python/simulate_market.py --events 10000 --record-dir "$experiment"
 ```
 
 The demo writes `research/` and `trader_1/` under the experiment directory.
 It reads the restricted execution CSV and prints the trader's gross VWAP.
-An up-to-date extension already in `build/python` can be used in place of
-`$recorder_build`.
 
 ### Public API
 
@@ -176,9 +202,24 @@ private signals. Filtered research trades still contain counterparty fields.
 Use `export_trader` for developer delivery.
 
 A custom strategy subclasses `Agent`, implements `on_step(timestamp: int)`,
-and uses its assigned gateway through the inherited methods. Keep strategy
-randomness in `self._rng`. Pass the class and its custom parameters through
-`add_agent(..., agent_kwargs={...})`.
+and uses its assigned gateway through inherited methods. Keep strategy
+randomness in `self._rng`. For example, this minimal agent observes and
+records the spread whenever it is available:
+
+```python
+from agents import Agent
+
+class SpreadObserver(Agent):
+    def on_step(self, timestamp: int) -> None:
+        spread = self.get_market_snapshot(timestamp, depth=1).spread
+        if spread is not None:
+            self.record_diagnostic("spread", spread)
+```
+
+Register it before `sim.start()` with
+`sim.add_agent(1, SpreadObserver, 100_000)`. For a custom constructor,
+accept the trader ID, gateway, and optional `seed`, call the base
+constructor, and supply other parameters through `agent_kwargs`.
 
 Custom agents can call `Agent.record_diagnostic(name: str, value: float) -> None`
 from `on_step`. Names must be nonempty strings and values must be finite real
@@ -302,3 +343,7 @@ buffering grows with the number of requests and fills between drains. The
 Python recorder retains rows in memory until released, and dataset getters
 copy rows on request. Use dataset selection, longer snapshot intervals,
 smaller depth, and fewer recorded portfolios for larger simulations.
+
+## License
+
+TradingSystem is available under the [MIT License](LICENSE).

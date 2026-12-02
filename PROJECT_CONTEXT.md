@@ -469,3 +469,25 @@ Avoid premature optimization.
 - The gateway provides API-level isolation for trusted agents. The simulator must pair each registered ID with its matching gateway because the gateway exposes no bound trader ID.
 - Phase 3 validation is complete. The recorder retains data in memory and samples aggregated Level 2 snapshots. Full historical exchange replay and production or low-latency validation are outside scope.
 - See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for the dated verification baseline and reproduction commands.
+
+## v0.3.0 distribution targets
+
+Linux and WSL2 are the initial source-build targets. The release candidate
+was verified on Ubuntu 24.04 under WSL2 x86-64, including source, virtual
+environment, build, and export paths containing spaces. Native builds
+require CMake 3.20+ and a C++20 compiler with `__int128` support. Python
+bindings are opt-in, require Python 3.10+ and its development headers, and
+use the pinned pybind11 dependency in `requirements-build.txt`. CMake
+queries the selected Python interpreter for the binding package and honors
+an explicit `pybind11_DIR` override. The simulator and recorder use the
+standard library. VS Code and Codex are optional development tools.
+
+macOS and alternative native Windows toolchains remain unverified. Native
+MSVC is outside the release target because of the exchange's compiler
+extension requirement. See [README.md](README.md#install-from-source) for
+installation commands and [PROGRESS.md](PROGRESS.md#v030-release-preparation)
+for release verification and the Git history audit.
+
+TradingSystem is licensed under the [MIT License](LICENSE), with copyright
+(c) 2026 Samyajyoti Biswas. Include the root `LICENSE` file in portable
+source distributions.

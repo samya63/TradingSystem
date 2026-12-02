@@ -3,6 +3,13 @@ project(TradingSystem LANGUAGES CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("int main() { __int128 value = 0; return static_cast<int>(value); }"
+    TRADING_HAS_INT128)
+if(NOT TRADING_HAS_INT128)
+    message(FATAL_ERROR "TradingSystem requires a C++20 compiler with __int128 support on the target.")
+endif()
+
 option(TRADING_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TRADING_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(TRADING_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
@@ -76,6 +83,19 @@ endif()
 if(TRADING_BUILD_PYTHON)
     find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
     set(PYBIND11_FINDPYTHON ON)
+    if(NOT pybind11_DIR)
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" -c "import pybind11; print(pybind11.get_cmake_dir())"
+            RESULT_VARIABLE pybind11_result
+            OUTPUT_VARIABLE pybind11_cmake_dir
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(pybind11_result STREQUAL "0" AND
+           EXISTS "${pybind11_cmake_dir}/pybind11Config.cmake")
+            set(pybind11_DIR "${pybind11_cmake_dir}")
+        endif()
+    endif()
     find_package(pybind11 CONFIG REQUIRED)
 
     pybind11_add_module(trading_core_python MODULE bindings/trading_core.cpp)

@@ -10,10 +10,12 @@ The C++ exchange is synchronous, single-threaded, and single-asset, with integer
 
 ## Environment and commands
 
-Work from the repository directory containing `CMakeLists.txt` in WSL or Linux. Use Python 3.10+, CMake 3.20+, and a C++20 GCC or Clang toolchain with `__int128` support. Reuse the existing WSL `.venv` and build directories. `trading_core` is this repository's pybind11 extension, built into `build/python`.
+Work from the repository directory containing `CMakeLists.txt` in WSL or Linux. Use Python 3.10+, CMake 3.20+, and a C++20 GCC or Clang toolchain with `__int128` support. Use a local virtual environment and install the optional binding build dependency from `requirements-build.txt`. `trading_core` is this repository's pybind11 extension, built into `build/python`.
 
 ```bash
+python3 -m venv .venv  # only when an environment does not already exist
 source .venv/bin/activate
+python -m pip install -r requirements-build.txt
 export PYTHONPATH="$PWD/python:$PWD/build/python${PYTHONPATH:+:$PYTHONPATH}"
 
 cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
@@ -22,18 +24,15 @@ ctest --test-dir build/debug --output-on-failure
 
 cmake -S . -B build/python -DCMAKE_BUILD_TYPE=Debug \
   -DTRADING_BUILD_PYTHON=ON \
-  -DPython_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
-  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+  -DPython_EXECUTABLE="$(command -v python)"
 cmake --build build/python --parallel
 python -c 'import trading_core; print(trading_core.__file__)'
-python tests/test_python_integration.py
-python tests/test_fundamental.py
-python tests/test_agent.py
+python -m unittest discover -s tests
 ```
 
 VS Code workspace settings live in `.vscode/settings.json` at the TradingSystem root. They point Pylance at `python/`, `build/python/`, and `typings/`. Update `typings/trading_core.pyi` when the public pybind11 API changes.
 
-See [README.md](README.md) for sanitizer and Release configurations. With bindings enabled, CTest includes the Python integration suite. Run the fundamental and agent suites directly.
+See [README.md](README.md) for sanitizer and Release configurations. With bindings enabled, CTest includes the Python integration suite. Run unittest discovery for the complete Python suite.
 
 ## Collaboration, implementation, and review
 

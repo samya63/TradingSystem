@@ -65,6 +65,14 @@ Documentation now avoids machine-specific repository paths and declares the
 Python version requirement consistently.
 
 Before publishing `v0.3.0`, review the uncommitted release candidate, verify
-the hosted CI matrix, and decide on licensing and release metadata. Phase 4
+the hosted CI matrix, and confirm release metadata. Phase 4
 begins with quantitative strategy work. The validation establishes a research
 baseline and does not certify production use.
+
+## v0.3.0 release preparation
+
+- Linux and WSL2 are the initial targets. The fresh install was verified on Ubuntu 24.04 under WSL2 x86-64 with GCC 13.3.0, CMake 3.28.3, and CPython 3.12.3. macOS, native Windows, and bare-metal Linux were outside this verification run. Native MSVC lacks the required `__int128` feature. Hosted Linux CI is configured for Python 3.10 and 3.12.
+- A clean temporary source copy with spaces in its path used a newly created virtual environment and installed `requirements-build.txt` from PyPI. CMake discovered pybind11 3.1.0 through the environment's Python and used the raw package path to handle spaces. A native Debug build with bindings disabled and a Python-enabled Release build both passed their CTest suites with warnings-as-errors. All 131 native cases and 144 Python tests passed.
+- The exchange demo and both 10,000-event simulator modes ran successfully. Research and restricted CSV/JSON exports were verified. The headless and recorded reports matched, and the recorded run reproduced 11,958 requests and 4,802 executions. All 19 native stub classes matched the new extension. The custom-agent example also ran from outside the source directory using explicit import paths.
+- The current tracked tree had no generated datasets, native binaries, virtual environments, or matches for common credential signatures. The original developer path appeared in earlier versions of `AGENTS.md`. Git history also retains a non-no-reply commit identity email. Review that metadata before public distribution. Hosted CI and publication remain pending.
+- The maintainer selected the [MIT License](LICENSE) for v0.3.0. The root license carries the copyright notice for Samyajyoti Biswas (2026) and is included in the portable source copy.
