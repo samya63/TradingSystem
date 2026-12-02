@@ -53,6 +53,20 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(agent.get_trader_id(), trader_id)
                 self.assertEqual(agent.get_portfolio().cash, 500)
 
+    def test_seed_types_are_checked_before_initializing_random(self):
+        with patch("_random_seed.random.Random") as rng:
+            for seed in (object(), (1,), frozenset({1}), []):
+                with self.subTest(seed=seed), self.assertRaisesRegex(TypeError, "seed"):
+                    DummyAgent(1, self.buyer_gateway, seed=seed)
+            rng.assert_not_called()
+
+    def test_supported_seeds_preserve_random_sequences(self):
+        for seed in (42, -17, True, 2.5, float("inf"), "seed", b"seed", bytearray(b"seed")):
+            with self.subTest(seed=seed):
+                agent = DummyAgent(1, self.buyer_gateway, seed=seed)
+                expected_seed = bytes(seed) if isinstance(seed, bytearray) else seed
+                self.assertEqual(agent._rng.getstate(), random.Random(expected_seed).getstate())
+
     def test_limit_order_lookup_and_individual_cancellation(self):
         bid = self.buyer.submit_limit_order(side=tc.Side.BUY, price=99, quantity=5, timestamp=7)
         self.assertIsInstance(bid, tc.ExecutionReport)

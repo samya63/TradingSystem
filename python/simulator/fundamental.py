@@ -1,10 +1,7 @@
 import math
-import random
 from abc import ABC, abstractmethod
-from typing import Union
 
-
-_Seed = Union[int, float, str, bytes, bytearray, None]
+from _random_seed import _Seed, make_rng
 
 
 def _finite_float(value: float, name: str) -> float:
@@ -27,12 +24,10 @@ class FundamentalModel(ABC):
         if volatility < 0.0:
             raise ValueError("volatility must be non-negative")
 
-        if isinstance(seed, float) and not math.isfinite(seed):
-            raise ValueError("seed must be finite when supplied as a float")
         try:
-            self._rng = random.Random(seed)
+            self._rng = make_rng(seed)
         except TypeError as error:
-            raise ValueError("seed must be None, an int, a float, a str, bytes, or bytearray") from error
+            raise ValueError(str(error)) from error
         self._initial_value = initial_value
         self._volatility = volatility
         self._F_t = initial_value

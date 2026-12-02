@@ -138,7 +138,7 @@ class SimulatorSetupTests(unittest.TestCase):
                 self.sim.add_agent(1, NoiseTrader, 1, activation_weight=weight)
         for kwargs in ({"agent_kwargs": []}, {"agent_kwargs": {1: 2}},
                        {"agent_kwargs": {"gateway": object()}}, {"seed": True},
-                       {"seed": object()}, {"seed": float("nan")}):
+                       {"seed": object()}, {"seed": (1,)}, {"seed": float("nan")}):
             with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
                 self.sim.add_agent(1, NoiseTrader, 1, **kwargs)
         with self.assertRaises(TypeError):

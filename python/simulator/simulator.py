@@ -14,7 +14,8 @@ from random import Random
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import trading_core as tc
-from agents.agent import Agent, _Seed
+from _random_seed import _Seed, validate_seed
+from agents.agent import Agent
 
 from .fundamental import FundamentalModel
 
@@ -354,12 +355,8 @@ class MarketSimulator:
         if not callable(agent_factory):
             raise TypeError("agent_factory must be callable")
         weight = _positive_real(activation_weight, "activation_weight")
-        if seed is not None:
-            if isinstance(seed, bool) or not isinstance(seed, (int, float, str, bytes, bytearray)):
-                raise TypeError("seed must be an int, float, str, bytes, bytearray, or None")
-            if isinstance(seed, float) and not math.isfinite(seed):
-                raise ValueError("seed must be finite when supplied as a float")
-        else:
+        validate_seed(seed, allow_bool=False)
+        if seed is None:
             seed = self._derive_seed("agent", trader_id)
 
         if agent_kwargs is not None and not isinstance(agent_kwargs, Mapping):

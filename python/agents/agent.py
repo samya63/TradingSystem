@@ -1,14 +1,12 @@
 import math
-import random
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from numbers import Real
-from typing import Optional, Union
+from typing import Optional
 
 import trading_core as tc
 
-
-_Seed = Union[int, float, str, bytes, bytearray, None]
+from _random_seed import _Seed, make_rng
 
 
 class Agent(ABC):
@@ -16,6 +14,8 @@ class Agent(ABC):
 
     The simulator must supply the trader's registered ID and matching gateway.
     The gateway does not expose its bound ID for the agent to verify.
+    The base class accepts standard Random seed types, including bool as an int.
+    Concrete strategies may enforce a narrower contract.
     """
 
     def __init__(self, trader_id: int, gateway: tc.TradingGateway, seed: _Seed = None) -> None:
@@ -28,7 +28,7 @@ class Agent(ABC):
 
         self._trader_id = trader_id
         self._gateway = gateway
-        self._rng = random.Random(seed)
+        self._rng = make_rng(seed, allow_nonfinite_float=True)
         self._diagnostic_sink: Callable[[str, float], None] | None = None
 
     def get_trader_id(self) -> int:

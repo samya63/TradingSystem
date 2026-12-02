@@ -2,7 +2,9 @@ import math
 
 import trading_core as tc
 
-from .agent import Agent, _Seed
+from _random_seed import _Seed, validate_seed
+
+from .agent import Agent
 from .informed_trader import _finite_real
 
 
@@ -41,10 +43,7 @@ class LiquidityProvider(Agent):
             raise ValueError("half_spread must be positive")
         if inventory_sensitivity < 0:
             raise ValueError("inventory_sensitivity must be non-negative")
-        if isinstance(seed, bool):
-            raise TypeError("seed must not be a boolean")
-        if isinstance(seed, float) and not math.isfinite(seed):
-            raise ValueError("seed must be finite when supplied as a float")
+        validate_seed(seed, allow_bool=False)
 
         super().__init__(trader_id, gateway, seed)
         self._reference_price = reference_price

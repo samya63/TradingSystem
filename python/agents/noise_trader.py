@@ -4,6 +4,8 @@ from numbers import Real
 
 import trading_core as tc
 
+from _random_seed import validate_seed
+
 from .agent import Agent
 
 
@@ -34,10 +36,7 @@ class NoiseTrader(Agent):
             raise ValueError("quantities must satisfy 1 <= min_quantity <= max_quantity")
         if max_price_offset < 0:
             raise ValueError("max_price_offset must be non-negative")
-        if isinstance(seed, bool):
-            raise TypeError("seed must not be a boolean")
-        if isinstance(seed, float) and not math.isfinite(seed):
-            raise ValueError("seed must be finite when supplied as a float")
+        validate_seed(seed, allow_bool=False)
 
         if action_weights is None:
             weights = [20, 20, 20, 20, 10, 10]

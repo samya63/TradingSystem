@@ -3,7 +3,9 @@ from numbers import Real
 
 import trading_core as tc
 
-from .agent import Agent, _Seed
+from _random_seed import _Seed, validate_seed
+
+from .agent import Agent
 
 
 def _finite_real(value: float, name: str) -> float:
@@ -45,10 +47,7 @@ class InformedTrader(Agent):
                 raise TypeError(f"{name} must be an integer")
         if not 1 <= min_quantity <= max_quantity:
             raise ValueError("quantities must satisfy 1 <= min_quantity <= max_quantity")
-        if isinstance(seed, bool):
-            raise TypeError("seed must not be a boolean")
-        if isinstance(seed, float) and not math.isfinite(seed):
-            raise ValueError("seed must be finite when supplied as a float")
+        validate_seed(seed, allow_bool=False)
 
         super().__init__(trader_id, gateway, seed)
         self._signal_noise = signal_noise

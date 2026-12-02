@@ -47,6 +47,14 @@ class FundamentalModelTests(unittest.TestCase):
                 self.assertEqual(first_path, [second.step(dt) for dt in increments])
         self.assertEqual(random.getstate(), global_state)
 
+    def test_bytearray_and_bytes_seeds_produce_the_same_path(self):
+        for model_class, options in MODELS:
+            with self.subTest(model=model_class.__name__):
+                binary = model_class(100, seed=b"fundamental", **options)
+                mutable = model_class(100, seed=bytearray(b"fundamental"), **options)
+                self.assertEqual([binary.step() for _ in range(5)],
+                                 [mutable.step() for _ in range(5)])
+
     def test_reset_replays_trajectory_with_given_or_unset_seed(self):
         increments = (0.5, 0.25, 1.5, 0.125, 0.25)
         for model_class, options in MODELS:
@@ -131,7 +139,7 @@ class FundamentalModelTests(unittest.TestCase):
                 with self.subTest(model=model_class.__name__, volatility=value):
                     with self.assertRaisesRegex(ValueError, "volatility"):
                         model_class(100, volatility=value, **options)
-            for seed in (math.nan, math.inf, -math.inf, []):
+            for seed in (math.nan, math.inf, -math.inf, [], object(), (1,)):
                 with self.subTest(model=model_class.__name__, seed=seed):
                     with self.assertRaisesRegex(ValueError, "seed"):
                         model_class(100, seed=seed, **options)
