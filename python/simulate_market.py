@@ -1,0 +1,68 @@
+"""Run a reproducible mixed-agent market experiment in WSL."""
+
+import argparse
+from collections import Counter
+
+from agents import InformedTrader, LiquidityProvider, NoiseTrader
+from simulator import MarketSimulator, MeanReverting, SimulationEvent, SimulatorConfig
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--events", type=int, default=10_000)
+    args = parser.parse_args()
+    if args.events < 0:
+        parser.error("--events must be non-negative")
+
+    simulator = MarketSimulator(
+        SimulatorConfig(seed=42, time_step=0.1),
+        lambda seed: MeanReverting(100, long_term_mean=100, reversion_speed=0.1,
+                                   volatility=0.5, seed=seed),
+    )
+    trader_id = 1
+    for agent_type, count in ((NoiseTrader, 20), (InformedTrader, 3), (LiquidityProvider, 4)):
+        for _ in range(count):
+            simulator.add_agent(trader_id, agent_type, 100_000)
+            trader_id += 1
+
+    activations: Counter[int] = Counter()
+
+    def count_activation(event: SimulationEvent) -> None:
+        activations[event.trader_id] += 1
+
+    simulator.set_event_sink(count_activation)
+    simulator.start()
+    simulator.run(args.events)
+
+    market = simulator.get_market_snapshot()
+    print(f"Completed events: {simulator.event_count:,}")
+    print(f"Final fundamental value: {simulator.fundamental_value:.4f}")
+    for name, value in (("Best bid", market.best_bid), ("Best ask", market.best_ask),
+                        ("Mid-price", market.mid_price), ("Spread", market.spread)):
+        print(f"{name}: {value if value is not None else 'unavailable'}")
+
+    mark = simulator.fundamental_value
+    print(f"Common evaluation mark (final fundamental value): {mark:.4f}")
+    print(f"{'Trader':>6}  {'Strategy':<18} {'Activations':>11}  {'Position':>8}"
+          f"  {'Cash':>11}  {'Realized PnL':>13}  {'Marked PnL':>12}")
+    aggregate_position = 0
+    aggregate_cash = 0
+    aggregate_realized = 0.0
+    for info in simulator.get_trader_info():
+        portfolio = simulator.get_portfolio(info.trader_id)
+        cash_change = portfolio.cash - portfolio.initial_cash
+        marked_pnl = cash_change + portfolio.position * mark
+        aggregate_position += portfolio.position
+        aggregate_cash += cash_change
+        aggregate_realized += portfolio.realized_pnl
+        print(f"{info.trader_id:>6}  {info.agent_type:<18} {activations[info.trader_id]:>11}"
+              f"  {portfolio.position:>8}  {portfolio.cash:>11,}"
+              f"  {portfolio.realized_pnl:>13.2f}  {marked_pnl:>12.2f}")
+    print(f"Aggregate position: {aggregate_position}")
+    print(f"Aggregate cash change: {aggregate_cash:,}")
+    print(f"Aggregate realized PnL: {aggregate_realized:.2f}")
+    print(f"Aggregate marked PnL: {aggregate_cash + aggregate_position * mark:.2f}")
+
+
+if __name__ == "__main__":
+    main()

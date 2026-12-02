@@ -9,13 +9,14 @@ See [AGENTS.md](AGENTS.md) for standing instructions. See [PROGRESS.md](PROGRESS
 | `include/`, `src/` | C++ exchange, risk, order management, matching, limit order book, portfolio, market data, and gateway |
 | `bindings/trading_core.cpp` | pybind11 public API |
 | `typings/trading_core.pyi`, `.vscode/settings.json` | Static binding types and WSL workspace import paths |
-| `python/demo.py` | Python exchange example |
+| `python/demo.py`, `python/simulate_market.py` | Python exchange example and standalone mixed-agent simulation |
 | `python/simulator/fundamental.py` | Implemented fundamental value models |
+| `python/simulator/simulator.py` | Headless simulator setup, weighted scheduling, clock, and private signal delivery |
 | `python/agents/` | Base Agent, NoiseTrader, InformedTrader, and LiquidityProvider, exported from `agents` |
 | `tests/` | C++ regressions, Python bindings integration, fundamental model tests, and agent tests |
 | `CMakeLists.txt`, `README.md` | Build and test configuration and usage |
 
-A trusted Python host registers traders and creates gateways. Agents submit actions through their gateways, which call the C++ exchange and return execution reports and trader-scoped state. Public market snapshots expose aggregated price levels. The planned simulator will own scheduling, fundamental value evolution, and information distribution. The planned trusted recorder will collect market and trader data.
+A trusted Python host registers traders and creates gateways. Agents submit actions through their gateways, which call the C++ exchange and return execution reports and trader-scoped state. Public market snapshots expose aggregated price levels. The simulator owns setup, registration, weighted scheduling, fundamental advancement, and signal delivery. The planned trusted recorder will collect market and trader data.
 
 ## Completed phases
 
@@ -102,8 +103,8 @@ Current phase.
 | 36 | Noise Trader | Complete |
 | 37 | Informed Trader | Complete |
 | 38 | Liquidity Provider | Complete |
-| 39 | Market Simulator and Scheduler | Next |
-| 40 | Market Recorder | Pending |
+| 39 | Market Simulator and Scheduler | Complete |
+| 40 | Market Data and Event Recorder | Next |
 | 41 | Integration Tests | Pending |
 
 ### Task 34 — Fundamental Value Models
@@ -350,35 +351,127 @@ The agent sizes bids as `max(0, min(q, L - Q - E_buy))` and asks as `max(0, min(
 
 This baseline uses linear inventory skew. A full Avellaneda–Stoikov model and selective refresh with queue-priority preservation remain future strategy work. Spread capture does not guarantee profitability because of inventory risk and adverse selection. Task 38 verification passed 93 Python tests and 131 C++ regression cases. See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for commands.
 
+## Completed task — Task 39.1: Simulator architecture and initialization
+
+The trusted, headless `MarketSimulator` owns one exchange, one fresh fundamental model, and registrations containing each agent, its gateway, activation weight, and private-signal RNG. Clock and event count begin at zero. The exchange handles matching, orders, risk, accounting, and market data. The simulator supplies factories only the trader ID, its gateway, the chosen agent seed, and explicitly supplied strategy arguments. Factories and their arguments must be trusted. This boundary gives logical separation in Python and provides no security sandbox.
+
+Public API exported from `simulator`:
+
+- `SimulatorConfig(initial_reference_price: int = 100, risk_limits: tc.RiskLimits = <fresh instance>, seed: int = 0, time_step: float = 1.0)`. The reference price must fit the positive signed 64-bit range, the seed is an integer, and the time step is finite and positive. The frozen config holds a mutable native limits object. The exchange validates its fields and copies them at construction.
+- `MarketSimulator(config: SimulatorConfig, fundamental_factory: Callable[[int], FundamentalModel])`. The trusted factory receives one positional seed and must return a fresh model at time zero, using that seed for reproducible evolution.
+- `add_agent(trader_id: int, agent_factory: Callable[..., Agent], initial_cash: int, *, agent_kwargs: Mapping[str, Any] | None = None, seed: _Seed = None, activation_weight: float = 1.0) -> Agent`. The factory accepts `(trader_id, gateway, seed=..., **agent_kwargs)` and returns an Agent that retains the supplied ID and gateway. Initial cash is non-negative signed 64-bit, trader IDs are unsigned 64-bit, and weights are finite and positive.
+- `start() -> None` requires at least one registered agent, seals registration, and transitions `SimulatorState.SETUP` to `RUNNING`. It advances neither the clock nor the fundamental model.
+- Read-only properties `state: SimulatorState`, `time: float`, `timestamp: int`, `event_count: int`, `trader_ids: tuple[int, ...]` in registration order, `agent_count: int`, and trusted `fundamental_value: float`.
+
+Invalid requests detected before native registration leave setup usable. Native trader registration exposes no rollback, and factories can fail after receiving a live gateway. A failure at or after the native registration attempt propagates the original error and sets `SimulatorState.FAILED`. The trusted caller must discard that simulator and rebuild. Metadata exposes only completed registrations.
+
+Scheduler, fundamental, agent, and per-trader signal seeds derive independently from SHA-256 over ASCII `tradingsystem:v1:<hex simulator seed>:<stream>:<decimal trader ID or empty>`, interpreted as an unsigned big-endian integer. Unspecified agent seeds are derived by trader ID, independent of registration order. An explicit agent seed changes only that agent's stream. Fundamental-only named imports still work without the native extension.
+
+```python
+from agents import NoiseTrader
+from simulator import MarketSimulator, RandomWalk, SimulatorConfig
+
+simulator = MarketSimulator(SimulatorConfig(seed=42, time_step=0.25),
+                            lambda seed: RandomWalk(100, seed=seed))
+simulator.add_agent(1, NoiseTrader, 10_000, activation_weight=2.0)
+simulator.start()
+event = simulator.step()
+```
+
+Task 39.1 verification passed 106 Python tests and 131 C++ regression cases.
+
+## Completed task — Task 39.2: Scheduler, clock, and private signals
+
+`MarketSimulator.step() -> SimulationEvent` requires a running simulator. It advances the clock, calls the fundamental model once with the configured `time_step`, selects one agent, delivers a signal when applicable, runs that agent's entire `on_step(timestamp)`, then counts and returns the successful event. Activations are synchronous. An agent can carry out multiple exchange requests in one activation, and the exchange sequence number orders requests that share the event timestamp.
+
+`SimulationEvent(event_index: int, timestamp: int, time: float, trader_id: int, agent_type: str, fundamental_value: float)` is a frozen dataclass exported from `simulator` for trusted callers. `agent_type` is the selected object's class name. The exchange timestamp is a one-based unsigned 64-bit event tick, with timestamp zero reserved for the initial state. Elapsed simulator time is `timestamp * time_step` in model units. Computing it from the integer timestamp avoids cumulative addition error in the simulator clock. The model still advances by `time_step` through its own API. Each activation uses the same timestamp for its signal, snapshots, and order submissions. The existing cancellation API takes only the order ID.
+
+The scheduler uses ascending trader IDs independently of registration order. Each activation probability is the trader's weight divided by the total weight. The simulator converts the validated float weights to exact integer ratios, builds cumulative intervals at startup, and draws one uniform integer ticket from its dedicated seeded scheduler RNG. This avoids overflow in the weight sum and keeps every positive weight eligible.
+
+`PrivateSignalReceiver` is an exported structural protocol with `get_signal_noise() -> float` and `receive_signal(signal: float, timestamp: int) -> None`. InformedTrader implements both. The simulator delivers `F(t) + sigma * Z` immediately before its activation, using that trader's seeded signal RNG. Zero noise delivers `F(t)` exactly and consumes no signal RNG draw. NoiseTrader and LiquidityProvider receive only their activation timestamp and use public observations through their gateways. The event summary and model stay with the trusted caller.
+
+Starting with no agents, stepping before start or after failure, and recursive stepping raise `RuntimeError`. An empty start leaves setup available. Timestamp overflow, elapsed time that cannot advance as a finite float, and unexpected model, signal, gateway, or agent errors propagate and make the simulator terminally `FAILED`. Clock-range checks occur before event mutations. Later failures can leave the clock, model, or exchange advanced. The event count tracks completed events and the simulator performs no rollback. Exchange rejection reports are normal outcomes and the activation can complete.
+
+The market starts empty unless the trusted caller explicitly submits orders through normal exchange APIs. The scheduler injects no liquidity or trades. Matching sets execution prices from the order book. Scheduling currently uses one weighted selection per fixed interval. Poisson arrivals, recorder integration, and visualization remain future work.
+
+Task 39.2 verification passed 122 Python tests and 131 C++ regression cases.
+
+## Completed task — Task 39.3: Batch execution and trusted observation
+
+The setup and step signatures above remain part of the public API. Task 39.3 adds:
+
+| API | Behavior |
+|---|---|
+| `run(num_events: int) -> None` | Execute a bounded batch with the same semantics as repeated `step()`. Positive batches require `RUNNING`. Zero does nothing in any state. Negative integers raise `ValueError` and booleans or non-integers raise `TypeError`. |
+| `set_event_sink(sink: Callable[[SimulationEvent], None] \| None) -> None` | Attach one trusted synchronous callback between events or detach with `None`. |
+| `get_market_snapshot(depth: int = 5) -> tc.MarketSnapshot` | Read the current public book at the simulator timestamp through a registered gateway. Requires at least one registered trader. Depth zero omits book levels. |
+| `get_trader_info() -> tuple[TraderInfo, ...]` | Read registration-order metadata. `TraderInfo(trader_id: int, agent_type: str, activation_weight: float)` is a frozen dataclass exported from `simulator`. |
+| `get_portfolio(trader_id: int) -> tc.PortfolioSnapshot` | Read portfolio state for one registered trader. |
+| `get_exposure(trader_id: int) -> tc.ExposureSnapshot` | Read outstanding exposure and cash reservations for one registered trader. |
+| `get_active_orders(trader_id: int) -> tuple[tc.OrderSnapshot, ...]` | Read active orders in order-ID order. |
+
+Trader lookups raise `KeyError` for a well-formed unregistered ID. Inspection uses stored gateways and returns snapshots through trusted APIs. Agent gateways retain their existing permissions.
+
+The event sink runs once per successful event after bookkeeping and before the caller regains control. It can inspect committed snapshots. Callback errors propagate and stop the current batch, with the last event still counted and the simulator still `RUNNING`. There is no automatic redelivery or rollback. The caller can repair or detach the sink between events and resume with the remaining count. Reentrant execution and sink replacement during a callback are rejected. Actual event execution errors still make the simulator terminally `FAILED`. Callbacks are expected to be read-only. The simulator performs no observer-dependent RNG draws and keeps no event history.
+
+Pause by stopping between single events or batches. Restart by constructing a fresh instance with the same configuration, model factory, and trader specifications, including parameters, cash, weights, and explicit seeds. A saved configuration format and a factory registry are future platform work. Batch boundaries and rendering frequency remain under caller control. A backend can stream completed events from the sink and sample snapshots at a separate cadence. It should keep synchronous sink work bounded.
+
+From the repository root in WSL:
+
+```sh
+PYTHONPATH=python:build/python .venv/bin/python python/simulate_market.py --events 10000
+```
+
+The demo uses simulation seed 42, initial fundamental value 100, 20 NoiseTraders, 3 InformedTraders, and 4 LiquidityProviders. It prints each trader's activations, cash, position, realized PnL, and total marked PnL. The common evaluation mark is the final fundamental value, and total marked PnL is `cash - initial_cash + position * mark`. Two 10,000-event runs produced identical output. The final fundamental was 98.4546, the book was 98 bid and 102 ask, the midpoint was 100, and the spread was 4. Aggregate position, cash change, and common-mark PnL were zero. Task 39.3 verification passed 128 Python tests and 131 C++ regression cases.
+
 ## Planned future work
 
-### Task 39 — Market Simulator and Scheduler
+### Task 40 — Market Data and Event Recorder
 
-Coordinate:
+| Research data | Current source and recording gap |
+|---|---|
+| Best bid and ask, midpoint, spread, aggregated depth | Available from public snapshots with configurable depth. A post-event sink can sample them, but it misses book states between requests in the same activation. |
+| Fundamental and trader cash, inventory, average entry, realized PnL, exposure, active orders | Available through trusted inspection after each event. Derive total marked PnL using a named common mark. Before-activation snapshots and private-signal history need a trusted simulator hook at the corresponding boundaries. |
+| Individual market executions | The C++ execution report has one full `Trade` per match, with trade ID and sequence, aggressor side, both order IDs and trader IDs, price, quantity, and timestamp. The gateway strips fills down to price, quantity, and timestamp in the submitting trader's report. Python has no market-wide trade feed and the exchange retains only the last trade price as market-wide state. |
+| Submissions, cancellations, rejections, and order lifecycle | Gateway request arguments and reports describe each called operation. Orders can be looked up by known own ID, including terminal orders. Snapshot polling cannot enumerate missed submissions or reconstruct intermediate maker states, request ordering, or rejection reasons. Cancellation carries no exchange timestamp. Order sequence and matching sequence use separate counters. |
 
-- Simulation clock.
-- Fundamental value evolution.
-- Agent scheduling.
-- Trader registration.
-- Gateway creation.
-- Information distribution.
-- Reproducible seeded simulations.
+Instrumentation plan:
 
-Before scheduling an informed trader, the trusted simulator computes its private estimate `S(i,t) = F(t) + epsilon(i,t)`. Draw independent Gaussian noise with mean zero and standard deviation from `get_signal_noise()` using the simulator's seeded RNG. Call `receive_signal(S, exchange_timestamp)` before `on_step(exchange_timestamp)`. Keep the true value and fundamental model in the trusted simulator. The agent uses its own RNG only for order sizing.
+1. Add opt-in native capture at the exchange submit/cancel boundary with a trusted configuration and drain API on `Exchange`, outside ordinary gateway permissions. Buffer one record for each request, with request parameters, its outcome and rejection reasons, and native trades in match order. Capture both accepted and rejected cancellations, and preserve the exchange's authoritative status transitions, including partial fills and unfilled market remainders. Verify maker and taker lifecycle reconstruction against current OMS snapshots. A disabled capture path should avoid allocating journal records.
+2. Join drained records to the simulator activation using its event index and timestamp. Include a request ordinal for ordering within an activation and stable run, order, and native trade IDs for replay. Persist one trade record per native ID, referencing both counterparties. Keep request ordering separate from the native order and match sequences. Define explicit setup records and attempted-event failure markers for mutations that precede a simulation exception. Use a bounded drain or explicit failure on overflow so exact records cannot silently disappear.
+3. Add opt-in trusted simulator hooks for pre-activation and post-activation observations, recording the private signal at delivery time. Permit optional strategy-specific diagnostics through an explicit read-only interface. Keep privileged data available only to trusted research components.
+4. Keep exact lifecycle and trade records distinct from sampled book, portfolio, and visualization data. Configure snapshot cadence and depth independently of event capture. Stream or write bounded batches with fixed schemas and benchmark memory and throughput at million-event scale. Validate that recording leaves seeded trading outcomes unchanged.
 
-Register each LiquidityProvider and pass its matching trader-specific gateway. Schedule `on_step(exchange_timestamp)` in a reproducible order, with each activation running to completion before the next agent acts. The provider uses public market data and its own exchange snapshots, so the simulator supplies no private estimate.
-
-Floating-point fundamental-model time must be mapped consistently to integer exchange timestamps. The exact timestamp unit has not been finalized.
-
-### Task 40 — Recorder
-
-Record market data, fundamental value, portfolio state, exposure, PnL and other simulation metrics.
-
-The recorder is a trusted simulation component, not a source of privileged information for trading agents.
+Collect native fills at their source. Changes in `last_trade_price` miss same-price fills and multiple trades per activation, and separate records for each counterparty would double-count market volume.
 
 ### Task 41 — Integration tests
 
 Verify reproducibility, accounting conservation, risk constraints, market consistency and agent information boundaries.
+
+### Phase 3.5 — Quantitative trading research platform
+
+Codex will implement the research platform after the simulation and recording foundations are ready. The dashboard is a consumer of the headless simulator and is never a simulator dependency.
+
+| Layer | Finalized stack |
+|---|---|
+| Backend and live updates | FastAPI and WebSockets |
+| Frontend | React, TypeScript, and Tailwind CSS |
+| Financial charts | Lightweight Charts |
+| Statistical visualizations | Plotly |
+| Analytics | NumPy and Pandas |
+| Simulation records | Parquet |
+| Experiment metadata | SQLite |
+
+Planned modules:
+
+1. **Market Terminal** — live quotes, depth, and market-wide executions.
+2. **Simulation Lab** — experiment configuration, deterministic restart, and single-event or bounded-batch controls.
+3. **Agent Inspector** — trader portfolios, exposure, orders, and authorized research diagnostics.
+4. **Market Analytics** — statistical views of market dynamics and execution quality.
+5. **Strategy Comparison** — compare experiments and marked results under common evaluation rules.
+6. **Event Replay** — reconstruct execution and order lifecycle from exact records, with sampled views at independent rendering rates.
+
+The delivery order is recorder and replay data contracts, saved experiment configurations and metadata, backend controls and completed-event streaming, then the dashboard modules. Keep rendering and data refresh independent from event execution.
 
 ### Later phases
 
@@ -392,7 +485,7 @@ Avoid premature optimization.
 
 ## Limitations and open decisions
 
-- Exchange time uses integer timestamps and fundamental-model time uses floating-point increments. The simulator's timestamp unit and conversion policy are still open.
+- Event timestamps represent event ticks. Elapsed model time is expressed separately as floating-point time and can reach its representable limit before the exchange timestamp does.
 - The gateway provides API-level isolation for trusted agents. The simulator must pair each registered ID with its matching gateway because the gateway exposes no bound trader ID.
-- Task 39, Market Simulator and Scheduler, is next. The recorder and simulation integration tests are planned.
+- Task 40 is next. Exact market-wide recording requires trusted instrumentation. The batch hook currently exposes completed events and snapshot access.
 - See [PROGRESS.md](PROGRESS.md#latest-verified-tests) for the dated verification baseline and reproduction commands.
